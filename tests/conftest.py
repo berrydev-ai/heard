@@ -28,6 +28,21 @@ from __future__ import annotations
 import pytest
 
 
+@pytest.fixture(scope="session", autouse=True)
+def _heard_once_store_floor(tmp_path_factory):
+    """Isolate notify's persistent one-shot store (~/.heard/notify-once.json) for the whole
+    run. It's a module-level ~/.heard constant, not config.DATA_DIR-derived, so the per-test
+    config isolation misses it. Set the ENV override (survives a heard.* module re-import)
+    AND the module attr, so a NullTTS 'no voice' nudge in a test never writes the real file."""
+    import os as _os
+
+    d = tmp_path_factory.mktemp("heard-once")
+    _os.environ["HEARD_NOTIFY_ONCE_PATH"] = str(d / "notify-once.json")
+    from heard import notify as _notify
+    _notify._ONCE_PATH = str(d / "notify-once.json")
+    yield
+
+
 @pytest.fixture(autouse=True)
 def _heard_config_dirs_isolated(tmp_path, monkeypatch):
     """Point every test at a fresh, throwaway config + data dir."""
@@ -51,6 +66,42 @@ def _heard_config_dirs_isolated(tmp_path, monkeypatch):
     monkeypatch.setattr("heard.config.PID_PATH", data_dir / "daemon.pid")
 
     yield
+
+
+@pytest.fixture(autouse=True)
+def _no_periodic_update_check(monkeypatch):
+    """Never let a test's `Daemon()` leak the background update-check thread.
+
+    `Daemon.__init__` calls `_start_update_check()` →
+    `updater.start_periodic_check(...)`, which spawns a NEVER-STOPPED daemon
+    thread that sleeps 30s, hits the real GitHub releases API, and then writes
+    `config.DATA_DIR / "update_check.json"`. That path is resolved at CALL
+    time, and `_heard_config_dirs_isolated` re-points DATA_DIR per test — so a
+    thread leaked by an early test lands its write inside whatever unrelated
+    test happens to be running 30s later, clobbering
+    `tests/test_updater.py`'s state file mid-assertion.
+
+    That made the suite fail non-deterministically as a pure function of total
+    runtime: while the whole run stayed under ~30s past the first `Daemon()`
+    nothing fired, but a longer suite starts losing coin flips (a different
+    updater test fails each run, and the leaked thread's `ev=update_available`
+    line shows up in the victim's captured stdout).
+
+    Stub the launcher out — no test exercises the periodic path; the tick's
+    pieces (`check_for_update`, `mark_notified`, `should_check`) are tested
+    directly.
+    """
+    import threading
+
+    from heard import updater
+
+    def _unstarted_thread(*_args, **_kwargs):
+        # Same contract as the real one (a daemon Thread), just never started.
+        return threading.Thread(
+            target=lambda: None, daemon=True, name="heard-updater-stub"
+        )
+
+    monkeypatch.setattr(updater, "start_periodic_check", _unstarted_thread)
 
 
 @pytest.fixture(autouse=True)

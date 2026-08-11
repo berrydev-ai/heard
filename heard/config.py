@@ -80,9 +80,9 @@ DEFAULTS: dict[str, Any] = {
     "voice_mode": "off",
     # EXPERIMENT — override the narration-brain model on the BYOK path only
     # (needs anthropic_api_key set). Empty → default Haiku checkpoint. Set to
-    # "claude-sonnet-5" to A/B the proprietary Power-brain model locally; BYOK
-    # bypasses the managed proxy so nothing ships and the free path stays Haiku.
-    # See persona._brain_model(). Toggle: heard config set brain_model claude-sonnet-5
+    # another Anthropic model to A/B it locally; BYOK bypasses the managed
+    # proxy so nothing ships and the free path stays Haiku.
+    # See persona._brain_model(). Toggle: heard config set brain_model <model-id>
     "brain_model": "",
     "voice_cleanup": True,          # LLM tidy pass on dictated text
     "voice_input_unlocked": False,  # dev/test escape hatch for the Power menu
@@ -104,6 +104,19 @@ DEFAULTS: dict[str, Any] = {
     "anthropic_api_key": "",
     "openai_api_key": "",
     "elevenlabs_api_key": "",
+    # Speechify (Simba 3.2) — the other BYOK voice provider. Sits BELOW
+    # elevenlabs_api_key in the daemon's backend ladder, so an existing
+    # ElevenLabs key keeps winning; clear that key to switch over. Same
+    # BYOK gate as every other key here (see Daemon._make_tts).
+    "speechify_api_key": "",
+    # Speechify voice ID. Separate from `voice`, which holds an ElevenLabs
+    # alias or 20-char ID — the two catalogues share no identifiers, so
+    # reusing one key for both would send every synth a voice the other
+    # provider has never heard of. Mirrors the `kokoro_voice` split.
+    # Simba 3.2's curated set (as of 2026-07): beatrice_32, dominic_32,
+    # edmund_32, geffen_32, harper_32, hugh_32, imogen_32, wyatt_32.
+    # Empty → geffen_32.
+    "speechify_voice": "",
     # Groq key for Power's dictation cleanup. BYOK accounts use THIS key;
     # without it they get the raw transcript (we never proxy their text).
     "groq_api_key": "",
@@ -199,6 +212,20 @@ DEFAULTS: dict[str, Any] = {
     # situations, every spoken line is prefixed with "Agent <name>: "
     # so you still know which agent it's reporting on.
     "multi_agent_auto_voices": False,
+    # What a "voice" is keyed to when auto-assigning:
+    #   "project" — default, historical behaviour. One voice per
+    #               repo_name, deterministic, stable across restarts
+    #               ("api is always Rachel"). Two windows on the SAME
+    #               repo share a voice, and the focus agent keeps the
+    #               configured persona voice.
+    #   "window"  — one voice per session. Every window gets its own,
+    #               focus included, handed out round-robin as windows
+    #               appear so concurrent agents never collide (the
+    #               project hash does collide — 7 voices, and 10
+    #               projects land on 4). NOT stable across restarts:
+    #               session IDs are per-run, so voices reshuffle.
+    # `agent_voices` still wins over both.
+    "multi_agent_voice_scope": "project",
     # Manual repo_name → ElevenLabs voice_id overrides. Always wins
     # over the auto-pick. Edit YAML directly:
     #   agent_voices:

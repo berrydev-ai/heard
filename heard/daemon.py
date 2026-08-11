@@ -50,16 +50,40 @@ from heard import voice_service as voice_service_mod
 from heard import (
     working_memory as working_memory_mod,
 )
+from heard.project_name import canonical_project_name
 from heard.session import SessionStore
 from heard.tts.elevenlabs import ElevenLabsError, ElevenLabsTTS
 from heard.tts.managed import ManagedError
 from heard.tts.null import NullTTS
+from heard.tts.speechify import SpeechifyError, SpeechifyTTS
 
 DEBUG = os.environ.get("HEARD_DEBUG", "").lower() in ("1", "true", "yes")
 # Rotate the daemon log when it crosses this size. Heard runs for
 # weeks at a time on a busy machine; without rotation the structured
 # per-event lines accumulate into hundreds of MB.
 _LOG_ROTATE_BYTES = 10 * 1024 * 1024
+
+# A path-like token: one or more "dir/" segments then a final stem with an
+# optional file extension. Templates already basename their own file
+# references; this is the deterministic backstop for the OTHER path —
+# brain-generated prose that slips a raw path in ("the fix is in
+# src/auth/handler.ts"). Reading a path aloud, slashes and extension and
+# all, is a named narration failure. We collapse it to the stem.
+_PATH_TOKEN = re.compile(r"(?:[\w.-]+/)+([\w-]+)(\.[A-Za-z]\w{0,4})?")
+
+
+def _sanitize_spoken(text: str) -> str:
+    """Collapse any bare filesystem path to its basename stem so TTS
+    never reads a path verbatim. Conservative: a token only collapses
+    when it has 2+ slashes OR a trailing file extension, so ordinary
+    prose with a single slash — "and/or", "TCP/IP", "read/write" —
+    is left exactly as written."""
+    def _repl(m: re.Match[str]) -> str:
+        tok = m.group(0)
+        if tok.count("/") >= 2 or m.group(2):   # multi-segment or has extension
+            return m.group(1)
+        return tok
+    return _PATH_TOKEN.sub(_repl, text)
 
 
 def _socket_accepts_ping(sock_path: str, timeout_s: float = 0.25) -> bool:
@@ -219,6 +243,7 @@ class Daemon:
         config.ensure_dirs()
         _maybe_rotate_log()
         self.cfg = config.load()
+        self._reconcile_ptt(self.cfg)
         # Day-31 silent downgrade: if the trial is over and we still
         # have plan="trial" cached in config, flip to "expired" before
         # picking the backend. The server enforces this regardless
@@ -256,7 +281,14 @@ class Daemon:
         # drop, or defer to a digest summary, based on how many
         # sessions are active. Single-session use case is unchanged
         # (router falls through to "speak" on every event).
-        self.router = multi_agent_mod.MultiAgentRouter()
+        # Voice pool follows the TTS backend — provider voice-ID
+        # namespaces don't overlap, so a pool from the wrong provider
+        # collapses every agent onto one voice (see
+        # multi_agent.voice_pool_for_backend). Re-set on every re-pick
+        # in _reload_config.
+        self.router = multi_agent_mod.MultiAgentRouter(
+            voice_pool=multi_agent_mod.voice_pool_for_backend(type(self.tts).__name__)
+        )
         # Layer 2 — Agent State (the "scoreboard"). Per-agent facts +
         # cheap heuristic hints, updated on every event. Read by
         # `heard status` for human inspection today; will be read by
@@ -827,10 +859,16 @@ class Daemon:
             while True:
                 time.sleep(1.0)
                 auto_voices = bool(self.cfg.get("multi_agent_auto_voices", False))
+                # Scope must match the live path (_start_speech) or a
+                # background agent's digest speaks in a different voice
+                # than its own pierces.
+                voice_scope = self.cfg.get("multi_agent_voice_scope") or "project"
                 if not self.cfg.get("multi_agent_digest_enabled", True):
                     # Feature off — drain silently so events don't pile
                     # up forever waiting on a scheduler that won't speak.
-                    self.router.collect_project_flushes(auto_voices=auto_voices)
+                    self.router.collect_project_flushes(
+                        auto_voices=auto_voices, voice_scope=voice_scope
+                    )
                     continue
                 if self.cfg.get("muted") or self._awaiting_resume_intent:
                     # Muted or waiting for the user's resume-intent
@@ -843,7 +881,9 @@ class Daemon:
                     # unmute either drains it (catch up) or clears
                     # it (fresh start) via the same socket cmd.
                     continue
-                flushes = self.router.collect_project_flushes(auto_voices=auto_voices)
+                flushes = self.router.collect_project_flushes(
+                    auto_voices=auto_voices, voice_scope=voice_scope
+                )
                 # Solo when the whole fleet is one agent on one project —
                 # then the summary skips the repo label ("Read through the
                 # auth flow, tests passed" not "Heard: …").
@@ -1052,6 +1092,28 @@ class Daemon:
                     _log("voice_service_watch_error", err=str(e))
 
         threading.Thread(target=_watch, daemon=True).start()
+
+    @staticmethod
+    def _reconcile_ptt(cfg: dict) -> None:
+        """Keep ``push_to_talk`` a derived shadow of ``voice_mode`` so the two can
+        never desync. The hold-to-talk hotkey/HUD monitor gates on
+        ``push_to_talk``, but historically that key was set separately from
+        ``voice_mode`` — so any path that wrote ``voice_mode: ptt`` without also
+        writing ``push_to_talk`` left the HUD silently dead (recurring
+        "PTT doesn't work" reports; see heard-power ptt-troubleshooting Row 1b).
+
+        Derive it on every (re)load: True iff ``voice_mode == "ptt"``
+        (``off``/``ambient`` → False; ambient uses its own always-on path, not the
+        hotkey). Persist when it changes so the on-disk config self-heals too. The
+        monitor still ANDs ``_voice_backend_available()``, so this can't surface a
+        HUD on OSS/Pro. Single source of truth = ``voice_mode``."""
+        desired = (cfg.get("voice_mode") or "off").strip().lower() == "ptt"
+        if bool(cfg.get("push_to_talk")) != desired:
+            cfg["push_to_talk"] = desired
+            try:
+                config.set_value("push_to_talk", desired)
+            except Exception:
+                pass
 
     def _voice_backend_available(self) -> bool:
         """True when a voice-input backend is actually usable: a Power build
@@ -1418,8 +1480,16 @@ class Daemon:
         Silence with no explanation reads as a product bug; this names
         the cause and gives every path back to sound (free + paid).
         No day-count: existing accounts had 30-day trials, new ones 14."""
+        # Either BYOK voice key keeps narration alive once the managed
+        # path drops out — name the one that's actually taking over, or
+        # the promise ("keeps playing") won't match what the user hears.
+        byok_provider = ""
         if (self.cfg.get("elevenlabs_api_key") or "").strip():
-            return ("Your Heard trial ended. You're on your own ElevenLabs "
+            byok_provider = "ElevenLabs"
+        elif (self.cfg.get("speechify_api_key") or "").strip():
+            byok_provider = "Speechify"
+        if byok_provider:
+            return (f"Your Heard trial ended. You're on your own {byok_provider} "
                     "key, so narration keeps playing — nothing else to do.")
         try:
             from heard.tts.kokoro import KokoroTTS  # noqa: PLC0415
@@ -1509,17 +1579,23 @@ class Daemon:
            bothered to paste a key, use it — it's their bill, not ours.
            Mirrors the Haiku ladder, which already prefers a BYOK
            Anthropic key over the managed proxy.
-        2. ``heard_token`` set + plan != ``"expired"`` + not capped today
+        2. ``speechify_api_key`` set → SpeechifyTTS (BYOK — Simba 3.2).
+           Deliberately BELOW ElevenLabs: an install that already had an
+           EL key keeps the voice it has, so adding Speechify support
+           can't silently change what an existing user hears. Clear the
+           EL key to switch over.
+        3. ``heard_token`` set + plan != ``"expired"`` + not capped today
            → ManagedTTS (proxies through api.heard.dev; the EL key lives
            on our edge so OSS / no-key users still get a voice).
-        3. Local Kokoro, only if already downloaded.
-        4. Otherwise → NullTTS (no audio + a one-time "add a voice" nudge).
+        4. Local Kokoro, only if already downloaded.
+        5. Otherwise → NullTTS (no audio + a one-time "add a voice" nudge).
 
         Kokoro stays a lazy import so paying / BYOK users never load
         ``kokoro_onnx`` / ``onnxruntime`` — keeps the daemon tiny on
         the cloud path.
         """
         api_key = (self.cfg.get("elevenlabs_api_key") or "").strip()
+        speechify_key = (self.cfg.get("speechify_api_key") or "").strip()
         heard_token = (self.cfg.get("heard_token") or "").strip()
         heard_plan = (self.cfg.get("heard_plan") or "").strip().lower()
         managed_usable = (
@@ -1532,9 +1608,14 @@ class Daemon:
         # granted `byok_enabled` account. So an active Pro/Power can't bypass
         # the managed voices it pays for with a stale key (Pro stays "managed,
         # not paid-OSS"), but a lapsed/capped user still falls back to their
-        # own key rather than dropping to Kokoro.
-        if api_key and (bool(self.cfg.get("byok_enabled")) or not managed_usable):
+        # own key rather than dropping to Kokoro. The gate is per-user, not
+        # per-provider — every BYOK voice key clears it on the same terms.
+        byok_honored = bool(self.cfg.get("byok_enabled")) or not managed_usable
+        if api_key and byok_honored:
             return ElevenLabsTTS(api_key=api_key)
+
+        if speechify_key and byok_honored:
+            return SpeechifyTTS(api_key=speechify_key)
 
         if managed_usable:
             from heard.tts.managed import ManagedTTS  # noqa: PLC0415
@@ -1574,10 +1655,12 @@ class Daemon:
     def _reload_config(self) -> None:
         old_sig = self._hotkey_signature(self.cfg)
         old_key = self.cfg.get("elevenlabs_api_key", "")
+        old_speechify_key = self.cfg.get("speechify_api_key", "")
         old_token = self.cfg.get("heard_token", "")
         old_plan = self.cfg.get("heard_plan", "")
         old_auto_silence = bool(self.cfg.get("auto_silence_on_mic", True))
         self.cfg = config.load()
+        self._reconcile_ptt(self.cfg)
         # Reload typically means the user changed plan, pasted a key, or
         # an admin manually reset their daily counter. Whatever set the
         # cap-cache flags is no longer authoritative — drop them so the
@@ -1607,6 +1690,7 @@ class Daemon:
         # auto-flip is the canonical trigger here).
         repick = (
             self.cfg.get("elevenlabs_api_key", "") != old_key
+            or self.cfg.get("speechify_api_key", "") != old_speechify_key
             or self.cfg.get("heard_token", "") != old_token
             or self.cfg.get("heard_plan", "") != old_plan
         )
@@ -1627,6 +1711,10 @@ class Daemon:
             repick = True
         if repick:
             self.tts = self._make_tts()
+            # Swapping provider swaps the voice-ID namespace with it.
+            self.router.set_voice_pool(
+                multi_agent_mod.voice_pool_for_backend(type(self.tts).__name__)
+            )
         new_sig = self._hotkey_signature(self.cfg)
         if new_sig != old_sig:
             if self._hotkey_listener is not None:
@@ -1667,6 +1755,12 @@ class Daemon:
         # them).
         if type(self.tts).__name__ == "KokoroTTS":
             return persona.kokoro_voice or cfg.get("kokoro_voice") or "bm_george"
+        # Speechify IDs are readable slugs (`geffen_32`) — a third
+        # disjoint namespace. Empty is fine here: the backend falls back
+        # to its own curated default, and it filters ElevenLabs-shaped
+        # IDs defensively in case this resolution is ever bypassed.
+        if type(self.tts).__name__ == "SpeechifyTTS":
+            return persona.speechify_voice or cfg.get("speechify_voice") or ""
         return persona.voice or cfg["voice"]
 
     def _speak(
@@ -1711,14 +1805,17 @@ class Daemon:
             self.tts = self._make_tts()
             _log("managed_cap_reset", new_backend=type(self.tts).__name__)
         # No voice backend configured (not signed in, no BYOK key, local
-        # model not downloaded). Don't synth — nudge the user once and
-        # bail. notify() dedups per kind (60s) so this can't spam.
+        # model not downloaded). Don't synth — nudge the user ONCE and bail.
+        # The menu bar carries the persistent "no voice" surface, so this is a
+        # one-shot (re-armed by clear_once once a real backend returns) instead
+        # of a popup on every turn.
         if isinstance(self.tts, NullTTS):
             notify.notify(
                 "Heard — add a voice to hear narration",
                 "Sign in to Heard for cloud voices, paste your ElevenLabs key "
                 "in Settings → Keys, or download the local voice in Options.",
                 kind="no_voice_configured",
+                once=True,
             )
             _log("synth_skipped", reason="no_voice_configured")
             return
@@ -1743,9 +1840,13 @@ class Daemon:
                     "Sign in to Heard for cloud voices, paste your ElevenLabs "
                     "key in Settings → Keys, or download the local voice in Options.",
                     kind="no_voice_configured",
+                    once=True,
                 )
                 _log("synth_skipped", reason="no_voice_configured_mid_utterance")
                 return
+            # A real backend is available → re-arm the one-shot nudge so the
+            # next signed-out episode gets a single fresh reminder.
+            notify.clear_once("no_voice_configured")
             fd, path_str = tempfile.mkstemp(
                 suffix=getattr(self.tts, "AUDIO_EXT", ".mp3"), prefix="heard-"
             )
@@ -1852,7 +1953,7 @@ class Daemon:
                             "Your plan ended. Switched to local voices. Open Heard to upgrade.",
                             kind="cloud_expired",
                         )
-                elif e.status == 429:
+                elif e.status == 429 and getattr(e, "reason", "") == "daily_cap_exceeded":
                     # Daily managed-char cap hit. Mark it so _make_tts
                     # skips the cloud path for the rest of the UTC day,
                     # then re-pick: if the user has a BYOK ElevenLabs key
@@ -1920,6 +2021,20 @@ class Daemon:
                                 "cloud voice returns at UTC midnight.",
                                 kind="cloud_daily_cap_top",
                             )
+                elif e.status == 429:
+                    # A 429 WITHOUT our cap reason = a Cloudflare EDGE 429 (a
+                    # rate-limit blip, or a Worker plan-limit outage) — NOT the
+                    # account's daily cap. Do NOT latch _managed_capped_at: that
+                    # would silence the user until UTC midnight for a transient
+                    # block. Keep managed selected so the next event retries;
+                    # voice auto-recovers the moment the edge clears (no restart).
+                    _log("managed_edge_429", reason=getattr(e, "reason", ""))
+                    notify.notify(
+                        "Heard voice paused",
+                        "Cloud voice is briefly unavailable (rate limited "
+                        "upstream). It'll resume on its own.",
+                        kind="cloud_edge_429",
+                    )
                 elif e.status == 401:
                     # 3B: server distinguishes device_revoked (this Mac
                     # was kicked from the dashboard) from token_unknown
@@ -1975,9 +2090,17 @@ class Daemon:
                     pass
                 path.unlink(missing_ok=True)
                 continue
-            if isinstance(e, ElevenLabsError):
+            if isinstance(e, (ElevenLabsError, SpeechifyError)):
                 msg = str(e)
-                # PRD §13: when ElevenLabs is unreachable AND the user
+                # Both BYOK voice providers are plain HTTPS TTS with the
+                # same failure taxonomy (auth / rate / TLS / network), so
+                # they share one handler. `provider` swaps the label in
+                # the user-facing copy; `err_key` swaps the _record_error
+                # kind the menu bar badges off (see ui.py _error_label).
+                is_speechify = isinstance(e, SpeechifyError)
+                provider = "Speechify" if is_speechify else "ElevenLabs"
+                err_key = "speechify" if is_speechify else "elevenlabs"
+                # PRD §13: when the provider is unreachable AND the user
                 # has Kokoro on disk, automatically fall back so the
                 # narration goes out instead of disappearing entirely.
                 # Auth failures DON'T trigger fallback — that's a
@@ -1991,52 +2114,75 @@ class Daemon:
                     or "quota" in msg_l
                     or "credit" in msg_l
                     or "out of credits" in msg_l
+                    # Speechify bills per character and returns 402 when the
+                    # account runs out — same user-fixable "top up" state as
+                    # a 429, so it must not trigger the Kokoro fallback.
+                    or (is_speechify and "402" in msg)
                 )
-                # Auth + rate failures are user-fixable config bugs;
-                # don't paper over them with a Kokoro fallback. Other
+                # Speechify has no alias table — `speechify_voice` is a raw
+                # ID copied from their console, so a typo is a plausible
+                # first-run mistake that 404s on EVERY utterance. Without
+                # this branch it reads as "unreachable" and sends the user
+                # debugging their network instead of their config.
+                # Gate strictly on the 404 status: a bad `speechify_voice` 404s on
+                # every utterance. Matching bare "voice" in the body would also flag a
+                # 5xx "voice service down" as a config error and wrongly suppress the
+                # Kokoro fallback for a transient outage.
+                is_bad_voice = is_speechify and not is_auth and "404" in msg
+                # Auth + rate + bad-voice failures are user-fixable config
+                # bugs; don't paper over them with a Kokoro fallback. Other
                 # transient errors (network blips, 5xx) get the silent
                 # downgrade so the next narration goes out anyway.
-                if not is_auth and not is_rate and self._kokoro_fallback_to(
+                if not is_auth and not is_rate and not is_bad_voice and self._kokoro_fallback_to(
                     chunk, voice, speed, lang, path
                 ):
                     notify.notify(
                         "Heard — using local voice",
-                        "ElevenLabs is unreachable. Falling back to the local model for now.",
-                        kind="elevenlabs_fallback",
+                        f"{provider} is unreachable. Falling back to the local model for now.",
+                        kind=f"{err_key}_fallback",
                     )
                     _log("synth_fallback_kokoro", err=msg)
                     # Fall through to playback below — file is on disk.
                 else:
                     if is_auth:
-                        self._record_error("elevenlabs_auth", msg)
+                        self._record_error(f"{err_key}_auth", msg)
                         notify.notify(
-                            "Heard — ElevenLabs key invalid",
-                            "Your ElevenLabs key was rejected. Open Heard from the menu bar to fix it.",
-                            kind="elevenlabs_auth",
+                            f"Heard — {provider} key invalid",
+                            f"Your {provider} key was rejected. Open Heard from the menu bar to fix it.",
+                            kind=f"{err_key}_auth",
                         )
                     elif is_rate:
-                        self._record_error("elevenlabs_rate", msg)
+                        self._record_error(f"{err_key}_rate", msg)
                         notify.notify(
-                            "Heard — ElevenLabs out of credits",
-                            "Your ElevenLabs account is rate-limited or out of credits. "
+                            f"Heard — {provider} out of credits",
+                            f"Your {provider} account is rate-limited or out of credits. "
                             "Top up or replace the key from Heard's menu bar.",
-                            kind="elevenlabs_rate",
+                            kind=f"{err_key}_rate",
+                        )
+                    elif is_bad_voice:
+                        self._record_error("speechify_voice", msg)
+                        notify.notify(
+                            "Heard — Speechify voice not found",
+                            "Speechify didn't recognise that voice ID. Check "
+                            "`speechify_voice` against the voices in your "
+                            "Speechify console.",
+                            kind="speechify_voice",
                         )
                     elif "CERTIFICATE_VERIFY_FAILED" in msg or "SSL" in msg.upper():
                         self._record_error("ssl", msg)
                         notify.notify(
                             "Heard — TLS verification failed",
-                            "The HTTPS handshake to ElevenLabs failed. "
+                            f"The HTTPS handshake to {provider} failed. "
                             "Check your network connection or your account from "
                             "Heard's menu bar.",
                             kind="ssl",
                         )
                     else:
-                        self._record_error("elevenlabs_network", msg)
+                        self._record_error(f"{err_key}_network", msg)
                         notify.notify(
                             "Heard — voice service unreachable",
-                            "ElevenLabs didn't respond. Check your connection or your account.",
-                            kind="elevenlabs_network",
+                            f"{provider} didn't respond. Check your connection or your account.",
+                            kind=f"{err_key}_network",
                         )
                     _log("synth_failed", backend=type(self.tts).__name__, err=msg)
                     path.unlink(missing_ok=True)
@@ -2386,11 +2532,34 @@ class Daemon:
         text = (text or "").strip()
         if not text:
             return
+        # Deterministic backstop: never read a file path verbatim, no
+        # matter which path produced the text (template or brain).
+        text = _sanitize_spoken(text)
         # "Pause Heard" — indefinite mute. Don't even queue; the mute
         # command already cleared whatever was in flight.
         if bool(self.cfg.get("muted")) and not self.cfg.get("narration_spool"):
             _log("speech_skipped", reason="muted", session=session_id)
             return
+        # Per-window voices. Every narration path funnels through here
+        # — fastpath templates, harness text, the no-LLM floor — so this
+        # is the one place that catches them all. The project-scoped
+        # auto-pool deliberately exempts the focus agent (see
+        # _resolve_focused_voice), which is right for "api is always
+        # Rachel" but leaves the window you're driving on the shared
+        # default. Window scope is the opposite intent: tell windows
+        # apart, including the one in front of you.
+        # (cfg is optional on this signature — callers on the floor path
+        # pass None, so read through self.cfg rather than assuming.)
+        _vcfg = cfg or self.cfg
+        if (
+            voice_override is None
+            and session_id
+            and bool(_vcfg.get("multi_agent_auto_voices", False))
+            and (_vcfg.get("multi_agent_voice_scope") or "project") == "window"
+        ):
+            voice_override = self.router.voice_for_session(
+                session_id, agent_voices=_vcfg.get("agent_voices") or {}
+            )
         # Record what we're about to say so the harness can avoid repeating it
         # (anti-repeat: prompt hint + near-dup backstop). All narration paths
         # funnel through here, so this captures harness + floor + opener lines.
@@ -2463,16 +2632,17 @@ class Daemon:
 
     def _project_label(self, hmeta: dict | None) -> str:
         """Resolve a speakable project name for an utterance from its
-        history meta. Prefers the session's repo_name (cwd basename, set in
-        session.py); falls back to the cwd basename. Returns "" for
-        utterances with no project (greetings, errors, system messages) and
-        for the home directory — so those never trigger a project tag."""
+        history meta. Prefers the session's repo_name (already the
+        canonical git-remote-slug name; see project_name.py); falls back
+        to resolving the cwd the same way. Returns "" for utterances with
+        no project (greetings, errors, system messages) and for the home
+        directory — so those never trigger a project tag."""
         hmeta = hmeta or {}
         name = (hmeta.get("repo_name") or "").strip()
         if not name:
             cwd = (hmeta.get("cwd") or "").strip()
             if cwd:
-                name = os.path.basename(cwd.rstrip("/"))
+                name = canonical_project_name(cwd)
         if not name or name in ("~", "/"):
             return ""
         # Don't announce the home dir as a "project".
@@ -2784,7 +2954,10 @@ class Daemon:
         stream — the recap just happens on-demand instead of on the
         next tick boundary."""
         auto_voices = bool(self.cfg.get("multi_agent_auto_voices", False))
-        flushes = self.router.force_flush_all(auto_voices=auto_voices)
+        flushes = self.router.force_flush_all(
+            auto_voices=auto_voices,
+            voice_scope=self.cfg.get("multi_agent_voice_scope") or "project",
+        )
         if not flushes:
             return
         for pf in flushes:
@@ -3138,7 +3311,8 @@ class Daemon:
             _log("event_drop", kind=kind, reason="prompt_intent_retired")
             return
 
-        focus_mode = (cfg.get("mode") or "copilot").strip().lower() == "focus"
+        mode = (cfg.get("mode") or "copilot").strip().lower()
+        focus_mode = mode == "focus"
         if focus_mode and not harness.is_focus_attention_event(req):
             _log("event_drop", kind=kind, tag=tag, reason="focus_attention_drop")
             return
@@ -3195,6 +3369,19 @@ class Daemon:
             ):
                 if focus_mode and not harness.is_focus_template_event(req):
                     _log("event_drop", kind=kind, tag=tag, reason="focus_fastpath_drop")
+                    return
+                # Co-pilot suppresses the low-signal tool-template tier.
+                # At the screen, "Editing X." / "Running sed." is noise the
+                # diff already shows; the burst is carried by the brain's
+                # turn-boundary summary instead (the event was observed
+                # above, so that summary keeps full context). Failures and
+                # user questions are CRITICAL — they always pierce, in any
+                # mode. Companion (eyes-off) keeps the fuller stream.
+                if (mode == "copilot"
+                        and kind in ("tool_pre", "tool_post")
+                        and not harness.is_critical_template_event(req)):
+                    _log("event_drop", kind=kind, tag=tag,
+                         reason="copilot_tool_tier_suppressed")
                     return
                 # Verbosity profile still applies: quiet mode still
                 # mutes trivia, brief mode still digests bursts, etc.
@@ -3480,6 +3667,18 @@ class Daemon:
                 pass
             if focus_mode:
                 _log("event_drop", kind=kind, tag=tag, reason="focus_harness_punt")
+                return
+            # Co-pilot suppresses the low-signal tool tier here too. With 2+
+            # agents active a tool event skips the fast-path and lands here;
+            # the floor would otherwise read its raw template ("Running sed.")
+            # — the exact thing co-pilot must not say at the screen. Same rule
+            # as the fast-path gate: drop non-critical tool_pre/tool_post; the
+            # brain's turn summary carries it. Failures/questions still pierce.
+            if (mode == "copilot"
+                    and kind in ("tool_pre", "tool_post")
+                    and not harness.is_critical_template_event(req)):
+                _log("event_drop", kind=kind, tag=tag,
+                     reason="copilot_tool_tier_suppressed")
                 return
             # --- v2 floor — graceful no-LLM fallback. NEVER read a final
             # verbatim; a punted final gets a short canned line, a punted
@@ -3974,6 +4173,15 @@ class Daemon:
             }
             if ax is not None:
                 headers["X-Heard-Accessibility"] = ax
+            # Announce our build on the poll. The server keys the relaunch
+            # fresh-trial grant on this header's presence (only post-relaunch
+            # builds send it), and it doubles as fleet-version telemetry.
+            try:
+                from heard import __version__ as _hv  # noqa: PLC0415
+
+                headers["X-Heard-Version"] = str(_hv)
+            except Exception:
+                pass
             req = _urlreq.Request(
                 f"{base_url}/v1/me",
                 method="GET",

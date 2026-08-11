@@ -7,8 +7,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `multi_agent_voice_scope: window` — give every agent window its own
+  voice instead of one per project. Assigned round-robin as windows appear,
+  so concurrent agents never collide (the project hash does: 10 projects can
+  land on 4 voices). Covers the focused window too, which project scope
+  deliberately leaves on the default voice. Voices reset when the daemon
+  restarts — inherent to keying on per-run session IDs. `agent_voices` still
+  overrides both.
+
+- Speechify (Simba 3.2) as a bring-your-own-key voice provider. Paste a
+  Speechify key in Settings → API keys and Heard narrates through it. Pick a
+  voice with `speechify_voice` — Simba 3.2's set is `beatrice_32`,
+  `dominic_32`, `edmund_32`, `geffen_32`, `harper_32`, `hugh_32`, `imogen_32`,
+  `wyatt_32` (default `geffen_32`). Speed is handled natively across the whole
+  0.5×–2× slider, so nothing gets resampled on playback. If you already have an
+  ElevenLabs key, that one keeps winning — clear it to switch over.
+
 ### Fixed
 
+- Per-agent voices work on Speechify. The swarm voice pool now follows the
+  active TTS backend; previously it always handed out ElevenLabs voice IDs,
+  which Speechify maps to its default rather than rejecting — so every agent
+  in a multi-agent session spoke in the same voice, with nothing in the log
+  to say why.
 - A CLI-only install (no menu-bar app) is no longer silent forever.
   `heard install <agent>` now marks setup finished, so the daemon starts
   narrating instead of dropping every hook event it receives. Previously
@@ -86,7 +109,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- Latency work in the Heard Power voice loop (proprietary): dictation cleanup
+- Latency work in the voice loop: dictation cleanup
   now runs while Heard is still waiting to confirm you finished speaking,
   rather than after. No change to the open-source narration engine.
 

@@ -143,6 +143,13 @@ class Persona:
     # in preference to `voice` (which is always an ElevenLabs alias or
     # 20-char voice_id). Optional — falls back to cfg["kokoro_voice"].
     kokoro_voice: str | None = None
+    # Speechify (Simba 3.2) voices are readable slugs (`geffen_32`) — a
+    # third namespace, disjoint from both of the above. Same deal as
+    # `kokoro_voice`: the daemon reads this when Speechify is the active
+    # backend. Optional — falls back to cfg["speechify_voice"], then to
+    # the backend's curated default. Bundled personas leave it unset;
+    # Simba 3.2 ships a curated voice set we don't mirror locally.
+    speechify_voice: str | None = None
     address: str = ""
     system_prompt: str = ""
     templates: dict[str, str] = field(default_factory=dict)
@@ -257,6 +264,7 @@ def _persona_from_md(path: Path, name_hint: str) -> Persona:
         name=str(meta.get("name", name_hint)),
         voice=meta.get("voice"),
         kokoro_voice=meta.get("kokoro_voice"),
+        speechify_voice=meta.get("speechify_voice"),
         address=str(meta.get("address", "") or ""),
         system_prompt=body or str(meta.get("system_prompt", "") or ""),
         templates=meta.get("templates") or {},
@@ -270,6 +278,7 @@ def _persona_from_yaml(path: Path, name_hint: str) -> Persona:
         name=str(data.get("name", name_hint)),
         voice=data.get("voice"),
         kokoro_voice=data.get("kokoro_voice"),
+        speechify_voice=data.get("speechify_voice"),
         address=str(data.get("address", "") or ""),
         system_prompt=str(data.get("system_prompt", "") or ""),
         templates=data.get("templates") or {},
@@ -387,14 +396,14 @@ def _brain_model() -> str:
     """EXPERIMENT hook — override the narration-brain model on the BYOK
     path only. Empty/unset → the default Haiku checkpoint (`HAIKU_MODEL`).
 
-    Set to `claude-sonnet-5` to A/B the proprietary Power-brain model on
-    your own machine. BYOK bypasses the managed proxy, so this ships
-    nothing and changes nothing for other users — the free/managed path
-    stays on Haiku. Config `brain_model` wins over env `HEARD_BRAIN_MODEL`.
+    Set it to another Anthropic model to A/B it on your own machine. BYOK
+    bypasses the managed proxy, so this ships nothing and changes nothing
+    for other users — the free/managed path stays on Haiku. Config
+    `brain_model` wins over env `HEARD_BRAIN_MODEL`.
 
     Toggle for the packaged .app (env vars don't reach it):
-        heard config set brain_model claude-sonnet-5   # on
-        heard config set brain_model ""                # back to Haiku
+        heard config set brain_model <model-id>   # on
+        heard config set brain_model ""           # back to Haiku
     """
     env = (os.environ.get("HEARD_BRAIN_MODEL") or "").strip()
     try:
