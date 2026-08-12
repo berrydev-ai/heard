@@ -57,6 +57,15 @@ EXPECTED = {
     "michael": {"voice": "LjNqOSdRGIUUmAcEINh7", "kokoro_voice": "bm_george"},
     "radio": {"voice": "lSwNJYjOkM4Mguggy3YY", "kokoro_voice": "bm_fable"},
     "spuds": {"voice": "NOpBlnGInO9m6vDvFkFC", "kokoro_voice": "bm_lewis"},
+    "bella": {"voice": "hpp4J3VqNfWAUOO0d1Us", "kokoro_voice": "af_bella"},
+    "chris": {"voice": "iP95p4xoKVk53GoZ742B", "kokoro_voice": "am_echo"},
+    "george": {"voice": "JBFqnCBsd6RMkjVDRZzb", "kokoro_voice": "bm_george"},
+    "lily": {"voice": "pFZP5JQG7iQjIQuC4Bku", "kokoro_voice": "bf_lily"},
+    "martin": {"voice": "9pRpxWU0T7UFt2oEMH6n", "kokoro_voice": "bm_lewis"},
+    "mia": {"voice": "uNsWM1StCcpydKYOjKyu", "kokoro_voice": "bf_emma"},
+    "river": {"voice": "SAz9YHcvj6GT2YYXdXww", "kokoro_voice": "af_river"},
+    "roger": {"voice": "CwhRBWXzGAHq8TQ4Fs17", "kokoro_voice": "am_michael"},
+    "will": {"voice": "bIHbv24MWmeRgasZH58o", "kokoro_voice": "am_echo"},
 }
 
 
