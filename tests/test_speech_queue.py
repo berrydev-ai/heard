@@ -90,6 +90,39 @@ def test_queue_serialises_utterances(tmp_path, monkeypatch):
     assert spoken == ["first", "second", "third"]
 
 
+def test_history_records_final_project_prefixed_text(tmp_path, monkeypatch):
+    daemon = _make_daemon(tmp_path, monkeypatch)
+    spoken = []
+    recorded = []
+    daemon._speak = lambda text, cancel, **kwargs: spoken.append(text)
+    monkeypatch.setattr("heard.history.append", recorded.append)
+    monkeypatch.setattr("heard.history.new_utterance_id", lambda: "utt-prefix")
+
+    cfg = {**daemon.cfg, "voice_prefix": "In Metis Mastra"}
+    daemon._start_speech(
+        "Running tests.",
+        cfg=cfg,
+        history_meta={
+            "kind": "tool_pre",
+            "neutral": "Running tests",
+            "cwd": "/work/metis-mastra",
+        },
+    )
+    deadline = time.monotonic() + 2.0
+    while time.monotonic() < deadline:
+        with daemon._queue_cv:
+            drained = not daemon._queue and (
+                daemon._speech_worker is None or not daemon._speech_worker.is_alive()
+            )
+        if drained:
+            break
+        time.sleep(0.02)
+
+    assert spoken == ["In Metis Mastra, Running tests."]
+    assert recorded[0]["spoken"] == "In Metis Mastra, Running tests."
+    assert recorded[0]["neutral"] == "Running tests"
+
+
 def test_queue_caps_at_max_drops_oldest(tmp_path, monkeypatch):
     """Bounded queue: an avalanche of events can't accumulate forever.
 

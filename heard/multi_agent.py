@@ -328,6 +328,7 @@ class ProjectFlush:
     events: list[dict[str, Any]]      # union of pending across project's sessions, ts-ordered
     member_session_ids: list[str]     # which sessions contributed
     speaker_session_id: str           # most-recently-active session in the project
+    cwd: str                          # speaker session cwd for project config resolution
     voice_override: str | None        # auto-pool voice keyed by repo_name; None = persona
     is_primary: bool                  # this is the most-recently-active project globally
 
@@ -880,6 +881,7 @@ class MultiAgentRouter:
                         events=events,
                         member_session_ids=contributing,
                         speaker_session_id=speaker.session_id,
+                        cwd=speaker.cwd,
                         voice_override=voice_override,
                         is_primary=is_primary,
                     )
@@ -1052,6 +1054,7 @@ class MultiAgentRouter:
                         events=events,
                         member_session_ids=contributing,
                         speaker_session_id=speaker.session_id,
+                        cwd=speaker.cwd,
                         voice_override=voice_override,
                         is_primary=is_primary,
                     )

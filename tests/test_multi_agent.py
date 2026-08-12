@@ -150,6 +150,8 @@ def test_project_flush_idle_drain_aggregates_same_project():
     r.note_event("a1", cwd="/Users/x/projects/api")
     r.note_event("a2", cwd="/Users/x/projects/api")
     r.note_event("w", cwd="/Users/x/projects/web")
+    r._sessions["a1"].cwd = "/Users/x/projects/api/worker-one"
+    r._sessions["a2"].cwd = "/Users/x/projects/api/worker-two"
     r.add_to_digest("a1", "tool_pre", "tool_edit", "edit one")
     r.add_to_digest("a2", "tool_pre", "tool_edit", "edit two")
     r.add_to_digest("w", "tool_pre", "tool_grep", "grep")
@@ -167,6 +169,8 @@ def test_project_flush_idle_drain_aggregates_same_project():
     api = by_label["api"]
     assert len(api.events) == 2
     assert set(api.member_session_ids) == {"a1", "a2"}
+    assert api.speaker_session_id == "a2"
+    assert api.cwd == "/Users/x/projects/api/worker-two"
     # Cross-project separation: web has its own flush.
     web = by_label["web"]
     assert len(web.events) == 1
@@ -528,6 +532,9 @@ def test_force_flush_all_returns_every_project_regardless_of_idle():
     flushes = r.force_flush_all()
     labels = sorted(pf.label for pf in flushes)
     assert labels == ["api", "web"]
+    by_label = {pf.label: pf for pf in flushes}
+    assert by_label["api"].cwd == "/x/api"
+    assert by_label["web"].cwd == "/x/web"
     # Force-flush is destructive — pending should be empty after.
     assert r.pending_count() == 0
 

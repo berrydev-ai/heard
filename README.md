@@ -113,6 +113,17 @@ The basics - persona, voice, speed, mode, pause/resume - all live in the menu ba
 
 Deeper knobs (verbosity profiles, per-repo overrides, narration preferences) live in Settings or `.heard.yaml`. Most users never need to touch them - Heard's listening modes cover the common cases on their own.
 
+To give every utterance from one project a fixed spoken lead, add this at the
+project root:
+
+```yaml
+# .heard.yaml
+voice_prefix: "In Metis Mastra"
+```
+
+Heard adds the comma automatically: “In Metis Mastra, running the tests.”
+Projects without `voice_prefix` keep the normal narration behavior.
+
 ## Self-host (open source)
 
 Heard is Apache-2.0. The packaged app above is the managed experience; if you'd rather run it from source - your own keys, no account, full control - clone and configure it. **This path needs no menu-bar app**: the CLI is a complete install on its own.
