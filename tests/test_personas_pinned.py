@@ -1,13 +1,11 @@
-"""Pin the bundled personas + their curated voice mappings.
+"""Pin every bundled persona and its curated voice mappings.
 
-These four personas (aria / atlas / friday / jarvis) are the brand-
-defining narration styles for Heard, and the ElevenLabs voice IDs
-were hand-picked to match each persona's tone. A regression here —
-a deleted file, a renamed persona, or a voice ID typo — would ship
-silently with the next release. This test fails the build instead.
+The original four brand personas and the private ElevenLabs roster ship
+together. A deleted file, renamed persona, malformed prompt, or voice ID typo
+must fail the build rather than silently changing narration.
 
-Update intentionally: when you legitimately swap a voice or add a
-persona, update the EXPECTED dict below in the same commit.
+Update intentionally: when a voice changes or a persona is added, update the
+EXPECTED dict in the same commit.
 """
 
 from __future__ import annotations
@@ -17,6 +15,7 @@ from pathlib import Path
 import pytest
 
 PERSONAS_DIR = Path(__file__).resolve().parent.parent / "heard" / "personas"
+ORIGINAL_PERSONAS = frozenset({"aria", "atlas", "friday", "jarvis"})
 
 # The pinned contract. Keys are persona names; values are the
 # ElevenLabs voice_id (or alias) and Kokoro fallback voice_id.
@@ -37,6 +36,18 @@ EXPECTED = {
         "voice": "Fahco4VZzobUeiPqni1S",
         "kokoro_voice": "bm_george",
     },
+    "adam": {"voice": "pNInz6obpgDQGcFmaJgB", "kokoro_voice": "am_adam"},
+    "alice": {"voice": "Xb7hH8MSUJpSbSDYk0k2", "kokoro_voice": "bf_alice"},
+    "bill": {"voice": "pqHfZKP75CvOlQylNhV4", "kokoro_voice": "bm_lewis"},
+    "brian": {"voice": "nPczCjzI2devNBz1zQrb", "kokoro_voice": "am_onyx"},
+    "charlotte": {
+        "voice": "XB0fDUnXU5powFXDhCwa",
+        "kokoro_voice": "bf_isabella",
+    },
+    "daniel": {"voice": "onwK4e9ZLuTAKqWW03F9", "kokoro_voice": "bm_daniel"},
+    "eric": {"voice": "cjVigY5qzO86Huf0OWal", "kokoro_voice": "am_eric"},
+    "matilda": {"voice": "XrExE9yKIg1WjnnlVkGX", "kokoro_voice": "af_kore"},
+    "sarah": {"voice": "EXAVITQu4vr4xnSDxMaL", "kokoro_voice": "af_sarah"},
 }
 
 
@@ -57,6 +68,14 @@ def _parse_frontmatter(text: str) -> dict[str, str]:
         k, _, v = line.partition(":")
         out[k.strip()] = v.strip().strip('"').strip("'")
     return out
+
+
+def _persona_body(path: Path) -> str:
+    text = path.read_text(encoding="utf-8")
+    assert text.startswith("---\n"), f"{path.name} must start with frontmatter"
+    _frontmatter, separator, body = text[4:].partition("\n---\n")
+    assert separator, f"{path.name} must close its frontmatter"
+    return body.strip()
 
 
 @pytest.mark.parametrize("name", sorted(EXPECTED.keys()))
@@ -102,3 +121,21 @@ def test_persona_loader_returns_all_four() -> None:
     for name in EXPECTED:
         p = load(name)
         assert p.name == name, f"Persona {name!r} loaded with wrong name {p.name!r}"
+
+
+def test_new_personas_follow_markdown_contract() -> None:
+    from heard.persona import load_meta
+
+    for name in sorted(set(EXPECTED) - ORIGINAL_PERSONAS):
+        path = PERSONAS_DIR / f"{name}.md"
+        meta = load_meta(name)
+        assert meta["name"] == name
+        assert meta["verbosity"] == "normal"
+        assert meta["narrate_tools"] is True
+        assert meta["address"] == ""
+        assert 0.90 <= float(meta["speed"]) <= 1.08
+
+        body = _persona_body(path)
+        assert body
+        for heading in ("## Tone", "## Address", "## Stylistic anchors"):
+            assert heading in body, f"{path.name} missing {heading}"
