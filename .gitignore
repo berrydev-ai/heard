@@ -14,6 +14,7 @@ packaging/dist/
 .venv/
 venv/
 env/
+.worktrees/
 
 .vscode/
 .idea/
