@@ -47,6 +47,10 @@ DEFAULTS: dict[str, Any] = {
     "flush_delay_ms": 800,
     "narrate_tools": True,
     "narrate_tool_results": True,
+    # Exact opt-in phrase prepended to project-scoped speech. Intended for the
+    # nearest .heard.yaml; Heard adds the comma separator at playback time.
+    # Empty preserves existing narration and project-switch behavior.
+    "voice_prefix": "",
     # Default to jarvis so first-launch users get the in-character
     # narration ("very good, sir." / "Three failures in auth.py.")
     # instead of the bare template ("Tests are green."). Existing

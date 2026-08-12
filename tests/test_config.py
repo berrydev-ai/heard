@@ -16,6 +16,26 @@ def test_load_returns_defaults_when_nothing_configured(tmp_path):
         assert cfg[key] == default
 
 
+def test_voice_prefix_defaults_to_disabled(tmp_path):
+    with patch.object(config, "CONFIG_PATH", tmp_path / "missing.yaml"):
+        assert config.load()["voice_prefix"] == ""
+
+
+def test_nearest_project_voice_prefix_wins(tmp_path):
+    root = tmp_path / "metis-mastra"
+    nested = root / "services" / "api"
+    nested.mkdir(parents=True)
+    (root / ".heard.yaml").write_text(
+        'voice_prefix: "In Metis Mastra"\n', encoding="utf-8"
+    )
+    (root / "services" / ".heard.yaml").write_text(
+        'voice_prefix: "In the API"\n', encoding="utf-8"
+    )
+
+    with patch.object(config, "CONFIG_PATH", tmp_path / "missing.yaml"):
+        assert config.load(cwd=nested)["voice_prefix"] == "In the API"
+
+
 def test_project_file_overrides_global(tmp_path):
     global_file = tmp_path / "global.yaml"
     global_file.write_text(yaml.safe_dump({"voice": "am_onyx", "verbosity": "normal"}))

@@ -102,3 +102,45 @@ def test_cwd_fallback_when_no_repo_name(tmp_path, monkeypatch):
 def test_disabled_via_config(tmp_path, monkeypatch):
     d = _make_daemon(tmp_path, monkeypatch, {"announce_project_switch": False})
     assert d._with_project_tag("z", {"repo_name": "heard"}) == "z"
+
+
+@pytest.mark.parametrize(
+    ("configured", "expected"),
+    [
+        ("In Metis Mastra", "In Metis Mastra, Running tests."),
+        ("  In Metis Mastra,  ", "In Metis Mastra, Running tests."),
+        ("In Metis Mastra,,,", "In Metis Mastra, Running tests."),
+        ("", "Now on heard. Running tests."),
+        ("   ", "Now on heard. Running tests."),
+        (None, "Now on heard. Running tests."),
+        (True, "Now on heard. Running tests."),
+        (["In Metis Mastra"], "Now on heard. Running tests."),
+    ],
+)
+def test_project_voice_prefix_is_normalized_and_safe(
+    tmp_path, monkeypatch, configured, expected
+):
+    d = _make_daemon(tmp_path, monkeypatch)
+    cfg = {**d.cfg, "voice_prefix": configured}
+    assert d._with_project_prefix(
+        "Running tests.",
+        cfg,
+        {"cwd": "/work/metis-mastra", "repo_name": "heard"},
+    ) == expected
+
+
+def test_project_voice_prefix_applies_to_every_utterance(tmp_path, monkeypatch):
+    d = _make_daemon(tmp_path, monkeypatch)
+    cfg = {**d.cfg, "voice_prefix": "In Metis Mastra"}
+    meta = {"cwd": "/work/metis-mastra", "repo_name": "heard"}
+
+    assert d._with_project_prefix("First.", cfg, meta) == "In Metis Mastra, First."
+    assert d._with_project_prefix("Second.", cfg, meta) == "In Metis Mastra, Second."
+
+
+def test_voice_prefix_requires_project_cwd(tmp_path, monkeypatch):
+    d = _make_daemon(tmp_path, monkeypatch)
+    cfg = {**d.cfg, "voice_prefix": "In Metis Mastra"}
+
+    assert d._with_project_prefix("Welcome back.", cfg, {}) == "Welcome back."
+    assert d._with_project_prefix("Account updated.", cfg, None) == "Account updated."

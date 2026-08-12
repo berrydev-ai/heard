@@ -2678,6 +2678,27 @@ class Daemon:
         self._last_spoken_project = proj
         return text
 
+    def _with_project_prefix(
+        self,
+        text: str,
+        cfg: dict | None,
+        hmeta: dict | None,
+    ) -> str:
+        """Apply an explicit project voice prefix, else preserve the
+        automatic multi-agent project-switch tag."""
+        meta = hmeta or {}
+        cwd = meta.get("cwd")
+        raw = (cfg or {}).get("voice_prefix")
+        if cwd and isinstance(raw, str):
+            prefix = raw.strip().rstrip(",").rstrip()
+            if prefix:
+                project = self._project_label(hmeta)
+                if project:
+                    self._last_spoken_project = project
+                _log("voice_prefix_applied", has_project=True)
+                return f"{prefix}, {text}"
+        return self._with_project_tag(text, hmeta)
+
     def _drain_queue(self) -> None:
         """Single-consumer worker. Pops one utterance at a time and
         speaks it through completion, so the next event in the queue
@@ -2689,9 +2710,10 @@ class Daemon:
                 text, cfg, persona, session_id, voice_override, hmeta = self._queue.pop(0)
                 cancel = threading.Event()
                 self._current_cancel = cancel
-            # Prepend a brief project tag on a project switch (computed here,
-            # at actual play order, not at enqueue — the queue reorders).
-            text = self._with_project_tag(text, hmeta)
+            # Apply any configured project prefix, otherwise prepend the
+            # automatic project-switch tag. Compute at actual play order,
+            # not enqueue order, because priority items can reorder the queue.
+            text = self._with_project_prefix(text, cfg, hmeta)
             self._speak(text, cancel, cfg=cfg, persona=persona, voice=voice_override)
             with self._queue_cv:
                 if self._current_cancel is cancel:
