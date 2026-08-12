@@ -68,6 +68,40 @@ EXPECTED = {
     "will": {"voice": "bIHbv24MWmeRgasZH58o", "kokoro_voice": "am_echo"},
 }
 
+ACCESSIBLE_VOICE_IDS = frozenset(
+    {
+        "21m00Tcm4TlvDq8ikWAM",
+        "9pRpxWU0T7UFt2oEMH6n",
+        "CwhRBWXzGAHq8TQ4Fs17",
+        "EXAVITQu4vr4xnSDxMaL",
+        "Fahco4VZzobUeiPqni1S",
+        "FGY2WhTYpPnrIDTdsKH5",
+        "IKne3meq5aSn9XLyUdCD",
+        "JBFqnCBsd6RMkjVDRZzb",
+        "LjNqOSdRGIUUmAcEINh7",
+        "N2lVS1w4EtoT3dr4eOWO",
+        "NOpBlnGInO9m6vDvFkFC",
+        "SAz9YHcvj6GT2YYXdXww",
+        "SOYHLrjzK2X1ezoPC6cr",
+        "TX3LPaxmHKxFdv7VOQHJ",
+        "XB0fDUnXU5powFXDhCwa",
+        "Xb7hH8MSUJpSbSDYk0k2",
+        "XrExE9yKIg1WjnnlVkGX",
+        "bIHbv24MWmeRgasZH58o",
+        "cgSgspJ2msm6clMCkdW9",
+        "cjVigY5qzO86Huf0OWal",
+        "hpp4J3VqNfWAUOO0d1Us",
+        "iP95p4xoKVk53GoZ742B",
+        "lSwNJYjOkM4Mguggy3YY",
+        "nPczCjzI2devNBz1zQrb",
+        "onwK4e9ZLuTAKqWW03F9",
+        "pFZP5JQG7iQjIQuC4Bku",
+        "pNInz6obpgDQGcFmaJgB",
+        "pqHfZKP75CvOlQylNhV4",
+        "uNsWM1StCcpydKYOjKyu",
+    }
+)
+
 
 def _parse_frontmatter(text: str) -> dict[str, str]:
     """Tiny YAML-frontmatter reader. Persona MDs always start with
@@ -121,10 +155,28 @@ def test_persona_voice_mapping_pinned(name: str) -> None:
         )
 
 
-def test_persona_loader_returns_all_four() -> None:
-    """Beyond the file shape, the loader the daemon uses should return
-    every pinned persona — catches a registration bug that would let
-    files exist but never get presented in the menu."""
+def test_accessible_voice_catalog_is_fully_covered() -> None:
+    from heard.tts.elevenlabs import _VOICE_ALIASES
+
+    mapped_ids = {
+        _VOICE_ALIASES.get(fields["voice"], fields["voice"])
+        for fields in EXPECTED.values()
+    }
+    preserved_out_of_catalog = {
+        EXPECTED["atlas"]["voice"],
+        EXPECTED["friday"]["voice"],
+    }
+
+    assert len(ACCESSIBLE_VOICE_IDS) == 29
+    assert len(EXPECTED) == 31
+    assert len(mapped_ids) == 31
+    assert ACCESSIBLE_VOICE_IDS <= mapped_ids
+    assert mapped_ids - ACCESSIBLE_VOICE_IDS == preserved_out_of_catalog
+
+
+def test_persona_loader_returns_complete_roster() -> None:
+    """Beyond the file shape, the daemon loader must discover and load every
+    pinned persona so a valid file cannot disappear from selection surfaces."""
     from heard.persona import list_bundled, load
 
     names = set(list_bundled())
