@@ -65,7 +65,7 @@ def test_nearest_project_voice_prefix_wins(tmp_path):
 Run:
 
 ```bash
-../../.venv/bin/pytest -q \
+PYTHONPATH=. ../../.venv/bin/pytest -q \
   tests/test_config.py::test_voice_prefix_defaults_to_disabled \
   tests/test_config.py::test_nearest_project_voice_prefix_wins
 ```
@@ -137,7 +137,7 @@ def test_voice_prefix_requires_project_cwd(tmp_path, monkeypatch):
 Run:
 
 ```bash
-../../.venv/bin/pytest -q tests/test_project_tag.py
+PYTHONPATH=. ../../.venv/bin/pytest -q tests/test_project_tag.py
 ```
 
 Expected: new tests fail with `AttributeError: 'Daemon' object has no attribute '_with_project_prefix'`; existing project-tag tests pass.
@@ -215,7 +215,7 @@ def test_history_records_final_project_prefixed_text(tmp_path, monkeypatch):
 Run:
 
 ```bash
-../../.venv/bin/pytest -q tests/test_config.py tests/test_project_tag.py tests/test_speech_queue.py
+PYTHONPATH=. ../../.venv/bin/pytest -q tests/test_config.py tests/test_project_tag.py tests/test_speech_queue.py
 ```
 
 Expected: all selected tests pass.
@@ -274,7 +274,7 @@ assert by_label["web"].cwd == "/x/web"
 Run:
 
 ```bash
-../../.venv/bin/pytest -q tests/test_multi_agent.py -k "project_flush or force_flush"
+PYTHONPATH=. ../../.venv/bin/pytest -q tests/test_multi_agent.py -k "project_flush or force_flush"
 ```
 
 Expected: new assertions fail because `ProjectFlush` has no `cwd` attribute.
@@ -406,7 +406,7 @@ def test_summary_without_cwd_cannot_use_global_voice_prefix(tmp_path, monkeypatc
 Run:
 
 ```bash
-../../.venv/bin/pytest -q tests/test_project_voice_prefix.py
+PYTHONPATH=. ../../.venv/bin/pytest -q tests/test_project_voice_prefix.py
 ```
 
 Expected: ask/recap cwd assertions fail; summary tests fail because `_enqueue_project_summary` does not exist.
@@ -473,7 +473,7 @@ No cwd is synthesized when the caller did not supply one.
 Run:
 
 ```bash
-../../.venv/bin/pytest -q \
+PYTHONPATH=. ../../.venv/bin/pytest -q \
   tests/test_project_voice_prefix.py \
   tests/test_project_tag.py \
   tests/test_multi_agent.py \
@@ -543,7 +543,7 @@ implementation, tests, README example, and both relevant module-map rows.
 Run:
 
 ```bash
-../../.venv/bin/pytest -q \
+PYTHONPATH=. ../../.venv/bin/pytest -q \
   tests/test_config.py \
   tests/test_project_tag.py \
   tests/test_project_voice_prefix.py \
@@ -558,8 +558,8 @@ Expected: all selected tests pass.
 Run:
 
 ```bash
-../../.venv/bin/ruff check heard/ tests/
-../../.venv/bin/pytest -q
+PYTHONPATH=. ../../.venv/bin/ruff check heard/ tests/
+PYTHONPATH=. ../../.venv/bin/pytest -q
 ```
 
 Expected: Ruff reports `All checks passed!`; pytest reports at least the 1,014
