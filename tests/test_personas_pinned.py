@@ -48,6 +48,15 @@ EXPECTED = {
     "eric": {"voice": "cjVigY5qzO86Huf0OWal", "kokoro_voice": "am_eric"},
     "matilda": {"voice": "XrExE9yKIg1WjnnlVkGX", "kokoro_voice": "af_kore"},
     "sarah": {"voice": "EXAVITQu4vr4xnSDxMaL", "kokoro_voice": "af_sarah"},
+    "callum": {"voice": "N2lVS1w4EtoT3dr4eOWO", "kokoro_voice": "am_puck"},
+    "charlie": {"voice": "IKne3meq5aSn9XLyUdCD", "kokoro_voice": "am_fenrir"},
+    "harry": {"voice": "SOYHLrjzK2X1ezoPC6cr", "kokoro_voice": "am_fenrir"},
+    "jessica": {"voice": "cgSgspJ2msm6clMCkdW9", "kokoro_voice": "af_jessica"},
+    "laura": {"voice": "FGY2WhTYpPnrIDTdsKH5", "kokoro_voice": "af_aoede"},
+    "liam": {"voice": "TX3LPaxmHKxFdv7VOQHJ", "kokoro_voice": "am_liam"},
+    "michael": {"voice": "LjNqOSdRGIUUmAcEINh7", "kokoro_voice": "bm_george"},
+    "radio": {"voice": "lSwNJYjOkM4Mguggy3YY", "kokoro_voice": "bm_fable"},
+    "spuds": {"voice": "NOpBlnGInO9m6vDvFkFC", "kokoro_voice": "bm_lewis"},
 }
 
 
