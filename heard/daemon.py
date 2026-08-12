@@ -917,18 +917,7 @@ class Daemon:
                         events=len(pf.events),
                         primary=pf.is_primary,
                     )
-                    # Speaker session = the project's most-recently-
-                    # active session, so the speaker-change label-prefix
-                    # logic treats this flush as that session speaking.
-                    self.router.note_flush_spoken(pf.speaker_session_id)
-                    self._start_speech(
-                        summary,
-                        cfg=self.cfg,
-                        persona=self.persona,
-                        session_id=pf.speaker_session_id,
-                        voice_override=pf.voice_override,
-                        coexists=True,
-                    )
+                    self._enqueue_project_summary(summary, pf, via="project_flush")
 
         threading.Thread(target=_tick, daemon=True).start()
 
@@ -3001,15 +2990,35 @@ class Daemon:
                 sessions=len(pf.member_session_ids),
                 events=len(pf.events),
             )
-            self.router.note_flush_spoken(pf.speaker_session_id)
-            self._start_speech(
-                summary,
-                cfg=self.cfg,
-                persona=self.persona,
-                session_id=pf.speaker_session_id,
-                voice_override=pf.voice_override,
-                coexists=True,
-            )
+            self._enqueue_project_summary(summary, pf, via="resume_catch_up")
+
+    def _enqueue_project_summary(
+        self,
+        summary: str,
+        pf: multi_agent_mod.ProjectFlush,
+        *,
+        via: str,
+    ) -> None:
+        """Queue a delayed project summary with the speaker's project config."""
+        cfg = config.load(cwd=pf.cwd)
+        self.router.note_flush_spoken(pf.speaker_session_id)
+        self._start_speech(
+            summary,
+            cfg=cfg,
+            persona=self.persona,
+            session_id=pf.speaker_session_id,
+            voice_override=pf.voice_override,
+            coexists=True,
+            history_meta={
+                "kind": "project_summary",
+                "tag": "project_summary",
+                "neutral": "",
+                "profile": cfg.get("verbosity", "normal"),
+                "repo_name": pf.label,
+                "cwd": pf.cwd,
+                "via": via,
+            },
+        )
 
     # --- event handling -----------------------------------------------------
 
@@ -4027,6 +4036,7 @@ class Daemon:
                             "tag": "ask_answer",
                             "neutral": question,
                             "profile": cfg.get("verbosity", "normal"),
+                            "cwd": cwd or "",
                             "via": "ask",
                         },
                     )
@@ -4079,6 +4089,7 @@ class Daemon:
                             "tag": "recap",
                             "neutral": "(user requested recap)",
                             "profile": cfg.get("verbosity", "normal"),
+                            "cwd": cwd or "",
                             "via": "recap",
                         },
                     )
